@@ -142,7 +142,8 @@ doctype_js = {
 
 override_doctype_class = {
 	"Payroll Entry": "kc_custom_app.customization.payroll_entry.payroll_entry.CustomPayrollEntry",
-    "Salary Slip": "kc_custom_app.customization.salary_slip.salary_slip.CustomSalarySlip"
+    "Salary Slip": "kc_custom_app.customization.salary_slip.salary_slip.CustomSalarySlip",
+    "Payment Entry": "kc_custom_app.overrides.payment_entry.CustomPaymentEntry"
  }
 
 # Document Events
