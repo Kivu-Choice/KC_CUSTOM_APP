@@ -9,10 +9,10 @@
   "employee",
   "employee_name",
   "employee_grade",
-  "bonus_potential",
+  "individual_bonus_potential",
   "column_break_gitv",
   "department",
-  "bonus_potential_department",
+  "department_bonus_potential",
   "designation",
   "section_break_yazc",
   "individual_score",
@@ -52,10 +52,10 @@
    "read_only": 1
   },
   {
-   "fetch_from": "employee.custom_assigned_warehouse",
-   "fieldname": "bonus_potential",
+   "fetch_from": "employee.custom_individual_bonus_potential",
+   "fieldname": "individual_bonus_potential",
    "fieldtype": "Percent",
-   "label": "Bonus Potential",
+   "label": "Individual Bonus Potential",
    "read_only": 1
   },
   {
@@ -71,10 +71,10 @@
    "read_only": 1
   },
   {
-   "fetch_from": "department.parent_department",
-   "fieldname": "bonus_potential_department",
+   "fetch_from": "employee.custom_department_bonus_potential",
+   "fieldname": "department_bonus_potential",
    "fieldtype": "Percent",
-   "label": "Bonus Potential (Department)",
+   "label": "Department Bonus Potential",
    "read_only": 1
   },
   {

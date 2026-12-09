@@ -7,12 +7,12 @@
  "field_order": [
   "employee",
   "fiscal_year",
-  "bonus_potential",
+  "individual_bonus_potential",
   "column_break_nmcr",
   "posting_date",
   "department",
-  "bonus_potential_department",
-  "bonus_potential_company",
+  "department_bonus_potential",
+  "company_bonus_potential",
   "section_break_ofpq",
   "quarterly_department_details",
   "quarterly_section",
@@ -61,10 +61,10 @@
    "options": "Fiscal Year"
   },
   {
-   "fetch_from": "employee.custom_bonus_potential",
-   "fieldname": "bonus_potential",
+   "fetch_from": "employee.custom_individual_bonus_potential",
+   "fieldname": "individual_bonus_potential",
    "fieldtype": "Percent",
-   "label": "Bonus Potential"
+   "label": "Individual Bonus Potential"
   },
   {
    "fieldname": "column_break_nmcr",
@@ -84,15 +84,15 @@
   },
   {
    "fetch_from": "employee.custom_department_bonus_potential",
-   "fieldname": "bonus_potential_department",
+   "fieldname": "department_bonus_potential",
    "fieldtype": "Percent",
-   "label": "Bonus Potential (Department)"
+   "label": "Department Bonus Potential"
   },
   {
    "fetch_from": "employee.custom_companygroup_bonus",
-   "fieldname": "bonus_potential_company",
+   "fieldname": "company_bonus_potential",
    "fieldtype": "Percent",
-   "label": "Bonus Potential (Company)"
+   "label": "Company Bonus Potential"
   },
   {
    "fieldname": "section_break_ofpq",
