@@ -202,6 +202,9 @@ doc_events = {
     },
     "Salary Slip": {
         "validate": "kc_custom_app.customization.salary_slip.salary_slip.validate"
+    },
+    "Appraisal": {
+        "validate": "kc_custom_app.overrides.appraisal.validate_goal_scores",
     }
 }
 

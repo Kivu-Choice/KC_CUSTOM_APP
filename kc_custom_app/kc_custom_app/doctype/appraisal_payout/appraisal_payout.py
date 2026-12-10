@@ -1,24 +1,36 @@
 # Copyright (c) 2026, Kivu Choice and contributors
 # For license information, please see license.txt
 
+import math
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder import DocType
-from frappe.utils import flt, today
+from frappe.utils import flt
 from pypika import Order
 
 
 class AppraisalPayout(Document):
 	def get_emp_list(self):
 		"""
-		Returns list of active employees based on selected criteria
+		Returns list of eligible active employees based on selected criteria
 		"""
 		filters = self.make_filters()
 		cond = get_filter_condition(filters)
+		cond += " and ifnull(t1.custom_not_eligible_for_appraisal_payout, 0) = 0"
 		emp_list = get_emp_list(cond)
+		emp_list = self.remove_relieved_emp(emp_list)
 
 		return emp_list
+
+	def remove_relieved_emp(self, emp_list):
+		new_emp_list = []
+		for row in emp_list:
+			if row.relieving_date and str(row.relieving_date) < str(self.start_date):
+				continue
+			new_emp_list.append(row)
+		return new_emp_list
 
 	def make_filters(self):
 		filters = frappe._dict()
@@ -126,14 +138,18 @@ class AppraisalPayout(Document):
 
 		return company_score
 
-	def get_matrix_percent(self, raw_score):
-		"""Convert 0-5 individual score to attained percentage"""
-		if raw_score < 3.0:
-			return 0.0
-		elif raw_score >= 5.0:
-			return 100.0
-		else:
-			return flt(40.0 + (round(raw_score - 3.0, 4) * 10) * 3.0, 2)
+	def get_matrix_percent(self, raw_score, settings=None):
+		"""Get attained percentage from Appraisal Payout Settings matrix"""
+		if not settings:
+			settings = frappe.get_cached_doc("Appraisal Payout Settings")
+
+		truncated_score = math.floor(flt(raw_score) * 100) / 100
+
+		for row in settings.get("earned_bonus_vs_attained_score") or []:
+			if flt(row.lower_limit_score) <= truncated_score <= flt(row.upper_limit_score):
+				return flt(row.attained_score, 2)
+
+		return 0.0
 
 	def get_bonus_percent(self, individual_bonus_potential=0, appraisal_score=0):
 		if not individual_bonus_potential:
@@ -142,33 +158,74 @@ class AppraisalPayout(Document):
 		return (appraisal_score * individual_bonus_potential) / 100
 
 	def get_amount_used_for_bonus_calculation(self, employee):
-		salary_slip = DocType("Salary Slip")
-		salary_details = DocType("Salary Detail")
-		sum_basic_salary = frappe.qb.functions("SUM", salary_details.amount).as_("basic_salary")
-		basic_salary = (
-			frappe.qb.from_(salary_slip)
-			.inner_join(salary_details)
-			.on(salary_details.parent == salary_slip.name)
-			.select(sum_basic_salary)
-			.where(
-				(salary_slip.employee == employee)
-				& (salary_slip.start_date[self.start_date : self.end_date])
-				& (salary_slip.docstatus == 1)
-				& (salary_details.salary_component.isin(["Basic Salary", "Basic Pay"]))
-			)
-		).run(as_list=True)
+		return get_base_from_most_recent_salary_structure_assignment(employee)
 
-		basic_salary = basic_salary[0][0] if basic_salary and basic_salary[0][0] else 0
+	def get_bonus_components(self, settings=None):
+		"""Resolve bonus earning & deduction Salary Components from Appraisal Payout Settings."""
+		if not settings:
+			settings = frappe.get_cached_doc("Appraisal Payout Settings")
 
-		return basic_salary
+		earning_comp = settings.get("bonus_earning_component")
+		deduction_comp = settings.get("bonus_deduction_component")
+
+		if not earning_comp:
+			frappe.throw(_("Please set the Bonus Earning Component in Appraisal Payout Settings."))
+		if not deduction_comp:
+			frappe.throw(_("Please set the Bonus Deduction Component in Appraisal Payout Settings."))
+
+		return earning_comp, deduction_comp
+
+	def simulate_bonus_net(self, employee, salary_structure, gross_bonus, earning_comp):
+		"""Simulate an unsaved Salary Slip with only the total gross bonus and formula/tax deductions."""
+		gross_bonus = flt(gross_bonus)
+		if gross_bonus <= 0 or not salary_structure:
+			return 0.0, gross_bonus
+
+		slip = frappe.new_doc("Salary Slip")
+		slip.employee = employee
+		slip.company = self.company
+		slip.salary_structure = salary_structure
+		slip.start_date = self.start_date
+		slip.end_date = self.end_date
+		slip.posting_date = self.posting_date
+
+		# Block DB queries for recurring/one-off Additional Salary records
+		slip.add_additional_salary_components = lambda *args, **kwargs: None
+
+		slip.get_emp_and_working_day_details()
+		slip.set("earnings", [])
+
+		# Strip fixed-amount deductions (keep only formula-based and Income Tax Slab deductions)
+		formula_deductions = [
+			d
+			for d in slip.deductions
+			if d.amount_based_on_formula or d.variable_based_on_taxable_salary
+		]
+		slip.set("deductions", formula_deductions)
+
+		slip.append("earnings", {"salary_component": earning_comp, "amount": gross_bonus})
+		slip.calculate_net_pay()
+
+		net_bonus = flt(slip.net_pay)
+		deduction_amount = flt(gross_bonus - net_bonus)
+		return deduction_amount, net_bonus
 
 	@frappe.whitelist()
 	def calculate_scores_and_payout(self):
+		settings = frappe.get_cached_doc("Appraisal Payout Settings")
+		earning_comp, _ = self.get_bonus_components(settings)
+		min_dept_score = flt(settings.get("min_department_score") or 3.0)
+		min_indiv_score = flt(settings.get("min_individual_score") or 3.0)
+
 		company_score = self.get_company_appraisal_score()
 		total_payout = 0
+		total_net_payout = 0
 
 		for entry in self.custom_appraisal_payout_details:
-			bonus_calculation_amount = self.get_amount_used_for_bonus_calculation(entry.employee)
+			ssa = get_most_recent_salary_structure_assignment(entry.employee)
+			bonus_calculation_amount = flt(ssa.base) if ssa else 0
+			salary_structure = ssa.salary_structure if ssa else None
+
 			company_bonus_potential = (
 				entry.get("company_bonus_potential")
 				or frappe.db.get_value("Employee", entry.employee, "custom_companygroup_bonus")
@@ -178,13 +235,18 @@ class AppraisalPayout(Document):
 			entry.individual_bonus = 0
 			entry.department_bonus = 0
 			entry.company_bonus = 0
+			entry.bonus_deduction = 0
+			entry.net_bonus = 0
 
 			raw_individual_score = self.get_individual_appraisal_score(entry.employee)
-			matrix_percent = self.get_matrix_percent(raw_individual_score)
+			entry.individual_score_value = raw_individual_score
+			matrix_percent = self.get_matrix_percent(raw_individual_score, settings)
 			entry.individual_score = matrix_percent
 
 			department_score = self.get_department_appraisal_score(entry.department)
 			entry.department_score = department_score
+			dept_score_value = flt((department_score * 5) / 100, 3)
+			entry.department_score_value = dept_score_value
 
 			entry.company_score = company_score
 
@@ -195,8 +257,8 @@ class AppraisalPayout(Document):
 			if bonus_calculation_amount and individual_bonus_percent:
 				entry.individual_bonus = (individual_bonus_percent / 100) * bonus_calculation_amount
 
-			# Department Bonus (requires dept >= 60% and individual score >= 3.0)
-			if department_score >= 60.0 and matrix_percent > 0:
+			# Department Bonus
+			if dept_score_value >= min_dept_score and raw_individual_score >= min_indiv_score:
 				department_bonus_percent = self.get_bonus_percent(
 					entry.department_bonus_potential, department_score
 				)
@@ -213,37 +275,51 @@ class AppraisalPayout(Document):
 			entry.total_bonus = (
 				flt(entry.individual_bonus) + flt(entry.department_bonus) + flt(entry.company_bonus)
 			)
+
+			# Simulate Salary Slip on just the gross bonus to get tax deductions & net payout
+			deduction_amt, net_amt = self.simulate_bonus_net(
+				entry.employee,
+				salary_structure,
+				entry.total_bonus,
+				earning_comp,
+			)
+			entry.bonus_deduction = deduction_amt
+			entry.net_bonus = net_amt
+
 			total_payout += entry.total_bonus
+			total_net_payout += entry.net_bonus
 
 		self.total_bonus = total_payout
+		self.total_net_bonus = total_net_payout
 
 	@frappe.whitelist()
 	def create_additional_salaries(self):
+		earning_comp, deduction_comp = self.get_bonus_components()
+
 		for entry in self.custom_appraisal_payout_details:
-			if entry.individual_bonus:
+			if flt(entry.total_bonus) > 0:
 				create_additional_salaries(
-					entry.employee, "Bonus Individual", entry.individual_bonus, self.posting_date
+					entry.employee, earning_comp, entry.total_bonus, self.posting_date
 				)
 
-			if entry.department_bonus:
+			# Deduct the net amount already disbursed mid-month so end-of-month payroll nets out
+			if flt(entry.net_bonus) > 0:
 				create_additional_salaries(
-					entry.employee, "Bonus Department", entry.department_bonus, self.posting_date
-				)
-
-			if entry.company_bonus:
-				create_additional_salaries(
-					entry.employee, "Bonus Company", entry.company_bonus, self.posting_date
+					entry.employee, deduction_comp, entry.net_bonus, self.posting_date
 				)
 
 
 def create_additional_salaries(employee, salary_component, amount, payroll_date):
+	relieving_date = frappe.db.get_value("Employee", employee, "relieving_date")
 	doc = frappe.get_doc(
 		{
 			"doctype": "Additional Salary",
 			"employee": employee,
 			"salary_component": salary_component,
 			"amount": amount,
-			"payroll_date": str(payroll_date),
+			"payroll_date": str(relieving_date)
+			if relieving_date and str(relieving_date) < str(payroll_date)
+			else str(payroll_date),
 		}
 	)
 	doc.insert()
@@ -258,6 +334,7 @@ def get_emp_list(cond):
                 t1.department,
                 t1.designation,
                 t1.grade,
+                t1.relieving_date,
                 t1.custom_individual_bonus_potential as individual_bonus_potential,
                 t1.custom_department_bonus_potential as department_bonus_potential,
                 t1.custom_companygroup_bonus as company_bonus_potential
@@ -291,16 +368,21 @@ def get_filter_condition(filters):
 	return cond
 
 
-def get_base_from_most_recent_salary_structure_assignment(employee):
+def get_most_recent_salary_structure_assignment(employee):
 	salary_structure_assignment = DocType("Salary Structure Assignment")
-	base = (
+	rows = (
 		frappe.qb.from_(salary_structure_assignment)
-		.select(salary_structure_assignment.base)
+		.select(salary_structure_assignment.base, salary_structure_assignment.salary_structure)
 		.where(
 			(salary_structure_assignment.employee == employee) & (salary_structure_assignment.docstatus == 1)
 		)
 		.orderby(salary_structure_assignment.from_date, order=Order.desc)
 		.limit(1)
-	).run(as_list=True)
+	).run(as_dict=True)
 
-	return base[0][0] if base else 0
+	return rows[0] if rows else None
+
+
+def get_base_from_most_recent_salary_structure_assignment(employee):
+	ssa = get_most_recent_salary_structure_assignment(employee)
+	return ssa.base if ssa else 0

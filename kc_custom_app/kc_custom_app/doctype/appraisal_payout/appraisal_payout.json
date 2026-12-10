@@ -23,7 +23,8 @@
   "column_break_ihmh",
   "designation",
   "section_break_djxu",
-  "total_bonus"
+  "total_bonus",
+  "total_net_bonus"
  ],
  "fields": [
   {
@@ -128,12 +129,18 @@
    "fieldname": "total_bonus",
    "fieldtype": "Currency",
    "label": "Total Bonus"
+  },
+  {
+   "fieldname": "total_net_bonus",
+   "fieldtype": "Currency",
+   "label": "Total Net Bonus",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-05-04 21:26:07.640001",
+ "modified": "2026-12-10 13:58:06.987427",
  "modified_by": "Administrator",
  "module": "KC Custom App",
  "name": "Appraisal Payout",

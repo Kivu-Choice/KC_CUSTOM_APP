@@ -9,10 +9,10 @@
   "employee",
   "employee_name",
   "employee_grade",
-  "individual_bonus_potential",
+  "bonus_potential",
   "column_break_gitv",
   "department",
-  "department_bonus_potential",
+  "bonus_potential_department",
   "designation",
   "section_break_yazc",
   "individual_score",
@@ -25,7 +25,9 @@
   "department_bonus",
   "company_bonus",
   "section_break_tzew",
-  "total_bonus"
+  "total_bonus",
+  "bonus_deduction",
+  "net_bonus"
  ],
  "fields": [
   {
@@ -52,13 +54,6 @@
    "read_only": 1
   },
   {
-   "fetch_from": "employee.custom_individual_bonus_potential",
-   "fieldname": "individual_bonus_potential",
-   "fieldtype": "Percent",
-   "label": "Individual Bonus Potential",
-   "read_only": 1
-  },
-  {
    "fieldname": "column_break_gitv",
    "fieldtype": "Column Break"
   },
@@ -68,13 +63,6 @@
    "fieldtype": "Link",
    "label": "Department",
    "options": "Department",
-   "read_only": 1
-  },
-  {
-   "fetch_from": "employee.custom_department_bonus_potential",
-   "fieldname": "department_bonus_potential",
-   "fieldtype": "Percent",
-   "label": "Department Bonus Potential",
    "read_only": 1
   },
   {
@@ -141,13 +129,39 @@
    "fieldname": "total_bonus",
    "fieldtype": "Currency",
    "label": "Total Bonus"
+  },
+  {
+   "fetch_from": "employee.custom_assigned_warehouse",
+   "fieldname": "bonus_potential",
+   "fieldtype": "Percent",
+   "label": "Bonus Potential",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "department.parent_department",
+   "fieldname": "bonus_potential_department",
+   "fieldtype": "Percent",
+   "label": "Bonus Potential (Department)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bonus_deduction",
+   "fieldtype": "Currency",
+   "label": "Bonus Tax/Deduction",
+   "read_only": 1
+  },
+  {
+   "fieldname": "net_bonus",
+   "fieldtype": "Currency",
+   "label": "Net Bonus",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-05-04 21:38:06.952102",
+ "modified": "2026-12-10 13:56:57.072241",
  "modified_by": "Administrator",
  "module": "KC Custom App",
  "name": "Appraisal Payout Item",
