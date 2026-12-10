@@ -158,7 +158,7 @@ class AppraisalPayout(Document):
 		return (appraisal_score * individual_bonus_potential) / 100
 
 	def get_amount_used_for_bonus_calculation(self, employee):
-		return get_base_from_most_recent_salary_structure_assignment(employee)
+		return get_base_from_most_recent_salary_structure_assignment(employee, self.end_date)
 
 	def get_bonus_components(self, settings=None):
 		"""Resolve bonus earning & deduction Salary Components from Appraisal Payout Settings."""
@@ -175,11 +175,18 @@ class AppraisalPayout(Document):
 
 		return earning_comp, deduction_comp
 
-	def simulate_bonus_net(self, employee, salary_structure, gross_bonus, earning_comp):
+	def simulate_bonus_net(self, employee, salary_structure, gross_bonus, earning_comp, struct_cache):
 		"""Simulate an unsaved Salary Slip with only the total gross bonus and formula/tax deductions."""
 		gross_bonus = flt(gross_bonus)
 		if gross_bonus <= 0 or not salary_structure:
 			return 0.0, gross_bonus
+
+		if salary_structure not in struct_cache:
+			base_struct = frappe.get_cached_doc("Salary Structure", salary_structure)
+			bonus_only_struct = frappe.copy_doc(base_struct)
+			bonus_only_struct.set("earnings", [])
+			struct_cache[salary_structure] = bonus_only_struct
+		struct_doc = struct_cache[salary_structure]
 
 		slip = frappe.new_doc("Salary Slip")
 		slip.employee = employee
@@ -188,11 +195,24 @@ class AppraisalPayout(Document):
 		slip.start_date = self.start_date
 		slip.end_date = self.end_date
 		slip.posting_date = self.posting_date
+		slip._salary_structure_doc = struct_doc
 
-		# Block DB queries for recurring/one-off Additional Salary records
+		# Block DB queries for recurring/one-off Additional Salary records and suppress tax msgprint spam
 		slip.add_additional_salary_components = lambda *args, **kwargs: None
 
-		slip.get_emp_and_working_day_details()
+		prev_mute = frappe.flags.mute_messages
+		frappe.flags.mute_messages = True
+		try:
+			slip.get_emp_and_working_day_details()
+		except frappe.ValidationError:
+			# Employee has no active Salary Structure on or before self.end_date
+			frappe.clear_last_message()
+			return 0.0, gross_bonus
+		finally:
+			frappe.flags.mute_messages = prev_mute
+
+		# Re-attach the earnings-stripped structure copy so calculate_net_pay() won't pull Basic salary
+		slip._salary_structure_doc = struct_doc
 		slip.set("earnings", [])
 
 		# Strip fixed-amount deductions (keep only formula-based and Income Tax Slab deductions)
@@ -220,17 +240,15 @@ class AppraisalPayout(Document):
 		company_score = self.get_company_appraisal_score()
 		total_payout = 0
 		total_net_payout = 0
+		struct_cache = {}
+		dept_score_cache = {}
 
 		for entry in self.custom_appraisal_payout_details:
-			ssa = get_most_recent_salary_structure_assignment(entry.employee)
+			ssa = get_most_recent_salary_structure_assignment(entry.employee, self.end_date)
 			bonus_calculation_amount = flt(ssa.base) if ssa else 0
 			salary_structure = ssa.salary_structure if ssa else None
 
-			company_bonus_potential = (
-				entry.get("company_bonus_potential")
-				or frappe.db.get_value("Employee", entry.employee, "custom_companygroup_bonus")
-				or 0
-			)
+			company_bonus_potential = flt(entry.get("company_bonus_potential"))
 
 			entry.individual_bonus = 0
 			entry.department_bonus = 0
@@ -243,7 +261,9 @@ class AppraisalPayout(Document):
 			matrix_percent = self.get_matrix_percent(raw_individual_score, settings)
 			entry.individual_score = matrix_percent
 
-			department_score = self.get_department_appraisal_score(entry.department)
+			if entry.department not in dept_score_cache:
+				dept_score_cache[entry.department] = self.get_department_appraisal_score(entry.department)
+			department_score = dept_score_cache[entry.department]
 			entry.department_score = department_score
 			dept_score_value = flt((department_score * 5) / 100, 3)
 			entry.department_score_value = dept_score_value
@@ -282,6 +302,7 @@ class AppraisalPayout(Document):
 				salary_structure,
 				entry.total_bonus,
 				earning_comp,
+				struct_cache,
 			)
 			entry.bonus_deduction = deduction_amt
 			entry.net_bonus = net_amt
@@ -368,14 +389,18 @@ def get_filter_condition(filters):
 	return cond
 
 
-def get_most_recent_salary_structure_assignment(employee):
+def get_most_recent_salary_structure_assignment(employee, as_of_date=None):
 	salary_structure_assignment = DocType("Salary Structure Assignment")
+	conditions = (salary_structure_assignment.employee == employee) & (
+		salary_structure_assignment.docstatus == 1
+	)
+	if as_of_date:
+		conditions = conditions & (salary_structure_assignment.from_date <= as_of_date)
+
 	rows = (
 		frappe.qb.from_(salary_structure_assignment)
 		.select(salary_structure_assignment.base, salary_structure_assignment.salary_structure)
-		.where(
-			(salary_structure_assignment.employee == employee) & (salary_structure_assignment.docstatus == 1)
-		)
+		.where(conditions)
 		.orderby(salary_structure_assignment.from_date, order=Order.desc)
 		.limit(1)
 	).run(as_dict=True)
@@ -383,6 +408,6 @@ def get_most_recent_salary_structure_assignment(employee):
 	return rows[0] if rows else None
 
 
-def get_base_from_most_recent_salary_structure_assignment(employee):
-	ssa = get_most_recent_salary_structure_assignment(employee)
+def get_base_from_most_recent_salary_structure_assignment(employee, as_of_date=None):
+	ssa = get_most_recent_salary_structure_assignment(employee, as_of_date)
 	return ssa.base if ssa else 0
