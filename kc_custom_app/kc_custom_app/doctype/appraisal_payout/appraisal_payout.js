@@ -2,75 +2,56 @@
 // For license information, please see license.txt
 
 frappe.ui.form.on("Appraisal Payout", {
-    refresh: function (frm) {
-        if (frm.doc.docstatus === 0 && !frm.is_new()) {
-            frm.add_custom_button(__("Get Employees"), function () {
-                frm.events.get_employee_details(frm);
-            }).toggleClass("btn-primary", !(frm.doc.custom_appraisal_payout_details || []).length);
-        }
+	refresh(frm) {
+		frm.clear_custom_buttons();
 
-        if (frm.doc.docstatus === 0 && frm.doc.custom_appraisal_payout_details.length) {
-            let total_bonus = 0;
-            let show_button = false;
+		if (frm.doc.docstatus !== 0 || frm.is_new()) {
+			return;
+		}
 
-            frm.doc.custom_appraisal_payout_details.forEach((element) => {
-                 if (element.individual_bonus_potential > 0) {
-            show_button = true;
-        }
-                total_bonus += element.total_bonus;
-                frm.doc.total_bonus = total_bonus;
-                cur_frm.refresh_field("total_bonus");
-            });
-            
-             if (show_button) {
-        frm.add_custom_button(__("Calculate scores and payout"), function () {
-            frm.events.calculate_scores_and_payout(frm);
-        }).addClass("btn-primary");
-    }
-        }
-    },
+		const rows = frm.doc.custom_appraisal_payout_details || [];
 
-    on_submit: function (frm) {
-        return frappe
-            .call({
-                doc: frm.doc,
-                method: "create_additional_salaries",
-            })
-            .then((r) => {
-                if (r.docs && r.docs[0].custom_appraisal_payout_details) {
-                    frappe.msgprint("Created additional salaries");
-                }
-            });
-    },
+		frm.add_custom_button(__("Get Employees"), () => {
+			frm.events.get_employee_details(frm);
+		}).toggleClass("btn-primary", !rows.length);
 
-    get_employee_details: function (frm) {
-        return frappe
-            .call({
-                doc: frm.doc,
-                method: "fill_employee_details",
-            })
-            .then((r) => {
-                if (r.docs && r.docs[0].custom_appraisal_payout_details) {
-                    frm.custom_appraisal_payout_details = r.docs[0].custom_appraisal_payout_details;
-                    frm.dirty();
-                    frm.refresh();
-                    frm.scroll_to_field("custom_appraisal_payout_details");
-                }
-            });
-    },
+		if (rows.length) {
+			frm.add_custom_button(__("Calculate scores and payout"), () => {
+				frm.events.calculate_scores_and_payout(frm);
+			}).addClass("btn-primary");
+		}
+	},
 
-    calculate_scores_and_payout: function (frm) {
-        return frappe
-            .call({
-                doc: frm.doc,
-                method: "calculate_scores_and_payout",
-            })
-            .then((r) => {
-                if (r.docs && r.docs[0].custom_appraisal_payout_details) {
-                    frm.custom_appraisal_payout_details = r.docs[0].custom_appraisal_payout_details;
-                    frm.dirty();
-                    frm.refresh();
-                }
-            });
-    },
+	get_employee_details(frm) {
+		return frappe
+			.call({
+				doc: frm.doc,
+				method: "fill_employee_details",
+				freeze: true,
+				freeze_message: __("Fetching eligible employees..."),
+			})
+			.then((r) => {
+				if (r.docs && r.docs[0]) {
+					frm.dirty();
+					frm.refresh();
+					frm.scroll_to_field("custom_appraisal_payout_details");
+				}
+			});
+	},
+
+	calculate_scores_and_payout(frm) {
+		return frappe
+			.call({
+				doc: frm.doc,
+				method: "calculate_scores_and_payout",
+				freeze: true,
+				freeze_message: __("Calculating scores and payout..."),
+			})
+			.then((r) => {
+				if (r.docs && r.docs[0]) {
+					frm.dirty();
+					frm.refresh();
+				}
+			});
+	},
 });

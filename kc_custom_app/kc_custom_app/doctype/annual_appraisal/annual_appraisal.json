@@ -6,11 +6,13 @@
  "engine": "InnoDB",
  "field_order": [
   "employee",
-  "fiscal_year",
-  "individual_bonus_potential",
+  "date_of_joining",
+  "department",
   "column_break_nmcr",
   "posting_date",
-  "department",
+  "fiscal_year",
+  "column_break_bonus",
+  "individual_bonus_potential",
   "department_bonus_potential",
   "company_bonus_potential",
   "section_break_ofpq",
@@ -57,10 +59,21 @@
    "options": "Employee"
   },
   {
+   "fetch_from": "employee.date_of_joining",
+   "fieldname": "date_of_joining",
+   "fieldtype": "Date",
+   "label": "Joining Date",
+   "read_only": 1
+  },
+  {
    "fieldname": "fiscal_year",
    "fieldtype": "Link",
    "label": "Fiscal Year",
    "options": "Fiscal Year"
+  },
+  {
+   "fieldname": "column_break_bonus",
+   "fieldtype": "Column Break"
   },
   {
    "fetch_from": "employee.custom_individual_bonus_potential",
@@ -237,7 +250,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-14 15:14:50.421949",
+ "modified": "2026-12-14 16:38:00.000000",
  "modified_by": "Administrator",
  "module": "KC Custom App",
  "name": "Annual Appraisal",
