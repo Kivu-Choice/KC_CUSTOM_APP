@@ -66,7 +66,9 @@ class AppraisalPayout(Document):
 		for d in employees:
 			self.append("custom_appraisal_payout_details", d)
 
-		self.calculate_scores_and_payout()
+	def on_submit(self):
+		self.create_additional_salaries()
+		frappe.msgprint(_("Additional Salary created based on Appraisal Payout"))
 
 	def get_individual_appraisal_score(self, employee):
 		appraisal = DocType("Appraisal")
@@ -176,57 +178,80 @@ class AppraisalPayout(Document):
 		return earning_comp, deduction_comp
 
 	def simulate_bonus_net(self, employee, salary_structure, gross_bonus, earning_comp, struct_cache):
-		"""Simulate an unsaved Salary Slip with only the total gross bonus and formula/tax deductions."""
+		"""Simulate marginal net bonus: net(base + gross_bonus) - net(base)."""
 		gross_bonus = flt(gross_bonus)
 		if gross_bonus <= 0 or not salary_structure:
 			return 0.0, gross_bonus
 
 		if salary_structure not in struct_cache:
-			base_struct = frappe.get_cached_doc("Salary Structure", salary_structure)
-			bonus_only_struct = frappe.copy_doc(base_struct)
-			bonus_only_struct.set("earnings", [])
-			struct_cache[salary_structure] = bonus_only_struct
+			struct_cache[salary_structure] = frappe.get_cached_doc("Salary Structure", salary_structure)
 		struct_doc = struct_cache[salary_structure]
 
-		slip = frappe.new_doc("Salary Slip")
-		slip.employee = employee
-		slip.company = self.company
-		slip.salary_structure = salary_structure
-		slip.start_date = self.start_date
-		slip.end_date = self.end_date
-		slip.posting_date = self.posting_date
-		slip._salary_structure_doc = struct_doc
-
-		# Block DB queries for recurring/one-off Additional Salary records and suppress tax msgprint spam
-		slip.add_additional_salary_components = lambda *args, **kwargs: None
+		def _build_slip():
+			slip = frappe.new_doc("Salary Slip")
+			slip.employee = employee
+			slip.company = self.company
+			slip.salary_structure = salary_structure
+			slip.start_date = self.start_date
+			slip.end_date = self.end_date
+			slip.posting_date = self.posting_date
+			slip._salary_structure_doc = struct_doc
+			slip.add_additional_salary_components = lambda *args, **kwargs: None
+			return slip
 
 		prev_mute = frappe.flags.mute_messages
 		frappe.flags.mute_messages = True
 		try:
-			slip.get_emp_and_working_day_details()
+			base_slip = _build_slip()
+			base_slip.get_emp_and_working_day_details()
 		except frappe.ValidationError:
-			# Employee has no active Salary Structure on or before self.end_date
 			frappe.clear_last_message()
 			return 0.0, gross_bonus
 		finally:
 			frappe.flags.mute_messages = prev_mute
 
-		# Re-attach the earnings-stripped structure copy so calculate_net_pay() won't pull Basic salary
-		slip._salary_structure_doc = struct_doc
-		slip.set("earnings", [])
+		base_slip._salary_structure_doc = struct_doc
+		base_slip.set(
+			"deductions",
+			[
+				d
+				for d in base_slip.deductions
+				if d.amount_based_on_formula or d.variable_based_on_taxable_salary
+			],
+		)
+		base_slip.calculate_net_pay()
+		base_net = flt(base_slip.net_pay)
 
-		# Strip fixed-amount deductions (keep only formula-based and Income Tax Slab deductions)
-		formula_deductions = [
-			d
-			for d in slip.deductions
-			if d.amount_based_on_formula or d.variable_based_on_taxable_salary
-		]
-		slip.set("deductions", formula_deductions)
+		# Re-run on the same slip setup with the bonus earning included
+		combined_slip = _build_slip()
+		frappe.flags.mute_messages = True
+		try:
+			combined_slip.get_emp_and_working_day_details()
+		finally:
+			frappe.flags.mute_messages = prev_mute
 
-		slip.append("earnings", {"salary_component": earning_comp, "amount": gross_bonus})
-		slip.calculate_net_pay()
+		combined_slip._salary_structure_doc = struct_doc
+		combined_slip.set(
+			"deductions",
+			[
+				d
+				for d in combined_slip.deductions
+				if d.amount_based_on_formula or d.variable_based_on_taxable_salary
+			],
+		)
+		updated = False
+		for row in combined_slip.earnings:
+			if row.salary_component == earning_comp:
+				row.amount = gross_bonus
+				updated = True
+				break
+		if not updated:
+			combined_slip.append("earnings", {"salary_component": earning_comp, "amount": gross_bonus})
 
-		net_bonus = flt(slip.net_pay)
+		combined_slip.calculate_net_pay()
+		combined_net = flt(combined_slip.net_pay)
+
+		net_bonus = flt(combined_net - base_net)
 		deduction_amount = flt(gross_bonus - net_bonus)
 		return deduction_amount, net_bonus
 
@@ -296,7 +321,7 @@ class AppraisalPayout(Document):
 				flt(entry.individual_bonus) + flt(entry.department_bonus) + flt(entry.company_bonus)
 			)
 
-			# Simulate Salary Slip on just the gross bonus to get tax deductions & net payout
+			# Simulate marginal tax deductions & net payout on top of base salary
 			deduction_amt, net_amt = self.simulate_bonus_net(
 				entry.employee,
 				salary_structure,
