@@ -153,11 +153,11 @@ class AppraisalPayout(Document):
 
 		return 0.0
 
-	def get_bonus_percent(self, individual_bonus_potential=0, appraisal_score=0):
-		if not individual_bonus_potential:
-			return appraisal_score
+	def get_bonus_percent(self, bonus_potential=0, appraisal_score=0):
+		if not flt(bonus_potential):
+			return 0.0
 
-		return (appraisal_score * individual_bonus_potential) / 100
+		return (flt(appraisal_score) * flt(bonus_potential)) / 100
 
 	def get_amount_used_for_bonus_calculation(self, employee):
 		return get_base_from_most_recent_salary_structure_assignment(employee, self.end_date)
@@ -216,7 +216,8 @@ class AppraisalPayout(Document):
 			[
 				d
 				for d in base_slip.deductions
-				if d.amount_based_on_formula or d.variable_based_on_taxable_salary
+				if (d.amount_based_on_formula or d.variable_based_on_taxable_salary)
+				and not d.do_not_include_in_total
 			],
 		)
 		base_slip.calculate_net_pay()
@@ -236,7 +237,8 @@ class AppraisalPayout(Document):
 			[
 				d
 				for d in combined_slip.deductions
-				if d.amount_based_on_formula or d.variable_based_on_taxable_salary
+				if (d.amount_based_on_formula or d.variable_based_on_taxable_salary)
+				and not d.do_not_include_in_total
 			],
 		)
 		updated = False
@@ -297,7 +299,7 @@ class AppraisalPayout(Document):
 
 			# Individual Bonus
 			individual_bonus_percent = self.get_bonus_percent(
-				entry.individual_bonus_potential, matrix_percent
+				entry.get("bonus_potential"), matrix_percent
 			)
 			if bonus_calculation_amount and individual_bonus_percent:
 				entry.individual_bonus = (individual_bonus_percent / 100) * bonus_calculation_amount
@@ -305,7 +307,7 @@ class AppraisalPayout(Document):
 			# Department Bonus
 			if dept_score_value >= min_dept_score and raw_individual_score >= min_indiv_score:
 				department_bonus_percent = self.get_bonus_percent(
-					entry.department_bonus_potential, department_score
+					entry.get("bonus_potential_department"), department_score
 				)
 				if bonus_calculation_amount and department_bonus_percent:
 					entry.department_bonus = (department_bonus_percent / 100) * bonus_calculation_amount
@@ -338,7 +340,6 @@ class AppraisalPayout(Document):
 		self.total_bonus = total_payout
 		self.total_net_bonus = total_net_payout
 
-	@frappe.whitelist()
 	def create_additional_salaries(self):
 		earning_comp, deduction_comp = self.get_bonus_components()
 
@@ -381,8 +382,8 @@ def get_emp_list(cond):
                 t1.designation,
                 t1.grade,
                 t1.relieving_date,
-                t1.custom_individual_bonus_potential as individual_bonus_potential,
-                t1.custom_department_bonus_potential as department_bonus_potential,
+                t1.custom_individual_bonus_potential as bonus_potential,
+                t1.custom_department_bonus_potential as bonus_potential_department,
                 t1.custom_companygroup_bonus as company_bonus_potential
             from
                 `tabEmployee` t1
